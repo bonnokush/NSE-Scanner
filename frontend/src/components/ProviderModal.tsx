@@ -1,9 +1,12 @@
 import React, { useEffect, useState } from "react";
+import { BrowserSimulator } from "../engine/browserSimulator";
 import { ProviderId, SavedProvidersInfo, ScannerSnapshot } from "../types";
 
 interface ProviderModalProps {
   isOpen: boolean;
   currentProvider: ProviderId;
+  backendUrl: string;
+  onChangeBackendUrl: (url: string) => void;
   onClose: () => void;
   onConnected: (snapshot: ScannerSnapshot) => void;
 }
@@ -18,10 +21,13 @@ const PROVIDER_CARDS: { id: ProviderId; title: string; sub: string }[] = [
 export const ProviderModal: React.FC<ProviderModalProps> = ({
   isOpen,
   currentProvider,
+  backendUrl,
+  onChangeBackendUrl,
   onClose,
   onConnected
 }) => {
   const [selected, setSelected] = useState<ProviderId>(currentProvider);
+  const [urlDraft, setUrlDraft] = useState(backendUrl);
   const [savedInfo, setSavedInfo] = useState<SavedProvidersInfo | null>(null);
   const [useSaved, setUseSaved] = useState(false);
   const [remember, setRemember] = useState(true);
@@ -46,15 +52,25 @@ export const ProviderModal: React.FC<ProviderModalProps> = ({
   const [upstoxApiKey, setUpstoxApiKey] = useState("");
   const [upstoxApiSecret, setUpstoxApiSecret] = useState("");
 
+  const cleanBase = urlDraft.trim().replace(/\/+$/, "");
+
   useEffect(() => {
     if (!isOpen) return;
     setSelected(currentProvider);
+    setUrlDraft(backendUrl);
     setError(null);
-    fetch("/api/saved-providers")
-      .then((r) => r.json())
-      .then((data: SavedProvidersInfo) => setSavedInfo(data))
+  }, [isOpen, currentProvider, backendUrl]);
+
+  useEffect(() => {
+    if (!isOpen || !cleanBase) {
+      setSavedInfo(null);
+      return;
+    }
+    fetch(`${cleanBase}/api/saved-providers`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: SavedProvidersInfo | null) => setSavedInfo(data))
       .catch(() => setSavedInfo(null));
-  }, [isOpen, currentProvider]);
+  }, [isOpen, cleanBase]);
 
   useEffect(() => {
     if (!savedInfo) {
@@ -73,7 +89,21 @@ export const ProviderModal: React.FC<ProviderModalProps> = ({
   const handleConnect = async () => {
     setLoading(true);
     setError(null);
+    onChangeBackendUrl(cleanBase);
+
     try {
+      if (!cleanBase) {
+        if (selected === "mock") {
+          const sim = new BrowserSimulator();
+          onConnected(sim.scanNow());
+          onClose();
+          return;
+        }
+        throw new Error(
+          "Live broker feeds require the Python backend. Start run.bat / run.command and set Backend URL to http://127.0.0.1:8000."
+        );
+      }
+
       const payload: Record<string, unknown> = {
         provider: selected,
         remember
@@ -101,7 +131,7 @@ export const ProviderModal: React.FC<ProviderModalProps> = ({
         };
       }
 
-      const resp = await fetch("/api/connect", {
+      const resp = await fetch(`${cleanBase}/api/connect`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload)
@@ -120,9 +150,13 @@ export const ProviderModal: React.FC<ProviderModalProps> = ({
   };
 
   const handleUpstoxOAuth = async () => {
+    if (!cleanBase) {
+      setError("Set Backend URL (e.g. http://127.0.0.1:8000) before starting Upstox OAuth.");
+      return;
+    }
     setError(null);
     try {
-      const resp = await fetch("/api/upstox/oauth-url", {
+      const resp = await fetch(`${cleanBase}/api/upstox/oauth-url`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -141,10 +175,10 @@ export const ProviderModal: React.FC<ProviderModalProps> = ({
   };
 
   const handleClearSaved = async () => {
-    if (selected === "mock") return;
-    await fetch(`/api/saved-providers/${selected}`, { method: "DELETE" });
+    if (selected === "mock" || !cleanBase) return;
+    await fetch(`${cleanBase}/api/saved-providers/${selected}`, { method: "DELETE" });
     setUseSaved(false);
-    const refreshed = await fetch("/api/saved-providers").then((r) => r.json());
+    const refreshed = await fetch(`${cleanBase}/api/saved-providers`).then((r) => r.json());
     setSavedInfo(refreshed);
   };
 
@@ -159,6 +193,34 @@ export const ProviderModal: React.FC<ProviderModalProps> = ({
         </div>
 
         <div className="modal-body">
+          <div className="field-group">
+            <label>Backend Server URL (optional for Mock; required for live brokers)</label>
+            <input
+              className="field-input"
+              value={urlDraft}
+              onChange={(e) => setUrlDraft(e.target.value)}
+              placeholder="Leave empty for standalone Browser Simulator, or http://127.0.0.1:8000"
+            />
+            <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 2 }}>
+              <button
+                type="button"
+                className="pill-btn"
+                style={{ padding: "5px 11px", fontSize: "0.76rem" }}
+                onClick={() => setUrlDraft("")}
+              >
+                Standalone Browser Simulator
+              </button>
+              <button
+                type="button"
+                className="pill-btn"
+                style={{ padding: "5px 11px", fontSize: "0.76rem" }}
+                onClick={() => setUrlDraft("http://127.0.0.1:8000")}
+              >
+                Local Backend (127.0.0.1:8000)
+              </button>
+            </div>
+          </div>
+
           <div className="provider-list">
             {PROVIDER_CARDS.map((card) => (
               <button
@@ -178,7 +240,7 @@ export const ProviderModal: React.FC<ProviderModalProps> = ({
 
           {selected === "mock" && (
             <div className="info-banner">
-              Simulates ~2,248 NSE EQ stocks with live 1-minute red/green candles so you can test and demo anytime, even outside NSE market hours.
+              Simulates ~2,248 NSE EQ stocks with live 1-minute red/green candles so you can test anytime—even standalone on GitHub Pages.
             </div>
           )}
 
@@ -361,7 +423,7 @@ export const ProviderModal: React.FC<ProviderModalProps> = ({
             </>
           )}
 
-          {selected !== "mock" && !useSaved && (
+          {selected !== "mock" && !useSaved && cleanBase && (
             <div className="check-row">
               <label>
                 <input
@@ -369,7 +431,7 @@ export const ProviderModal: React.FC<ProviderModalProps> = ({
                   checked={remember}
                   onChange={(e) => setRemember(e.target.checked)}
                 />
-                Save locally on this PC (.local_creds.json)
+                Save locally on backend (.local_creds.json)
               </label>
             </div>
           )}

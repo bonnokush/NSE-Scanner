@@ -3,6 +3,7 @@ import { MatchesTable } from "./components/MatchesTable";
 import { ProviderModal } from "./components/ProviderModal";
 import { StatusChips } from "./components/StatusChips";
 import { TopBar } from "./components/TopBar";
+import { BrowserSimulator } from "./engine/browserSimulator";
 import { ScannerSnapshot } from "./types";
 
 function playPixelChime(): void {
@@ -28,6 +29,22 @@ function playPixelChime(): void {
   }
 }
 
+function getDefaultBackendUrl(): string {
+  const saved = localStorage.getItem("nse-scanner-backend-url");
+  if (saved !== null) return saved;
+  if (typeof window !== "undefined" && window.location.hostname.endsWith("github.io")) {
+    return "";
+  }
+  return typeof window !== "undefined" ? window.location.origin : "";
+}
+
+function toWsUrl(httpBase: string): string {
+  const url = new URL(httpBase);
+  url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+  url.pathname = `${url.pathname.replace(/\/+$/, "")}/ws/matches`;
+  return url.toString();
+}
+
 const INITIAL_SNAPSHOT: ScannerSnapshot = {
   status: {
     provider: "mock",
@@ -48,6 +65,7 @@ const INITIAL_SNAPSHOT: ScannerSnapshot = {
 
 export const App: React.FC = () => {
   const [snapshot, setSnapshot] = useState<ScannerSnapshot>(INITIAL_SNAPSHOT);
+  const [backendUrl, setBackendUrl] = useState<string>(getDefaultBackendUrl);
   const [theme, setTheme] = useState<"light" | "dark">(() => {
     const saved = localStorage.getItem("nse-scanner-theme");
     return saved === "dark" ? "dark" : "light";
@@ -58,6 +76,7 @@ export const App: React.FC = () => {
   const lastAlertedScanRef = useRef<string | null>(null);
   const soundEnabledRef = useRef(soundEnabled);
   soundEnabledRef.current = soundEnabled;
+  const simulatorRef = useRef<BrowserSimulator | null>(null);
 
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
@@ -80,58 +99,129 @@ export const App: React.FC = () => {
     }
   }, []);
 
+  const handleBackendUrlChange = useCallback((nextUrl: string) => {
+    const clean = nextUrl.trim().replace(/\/+$/, "");
+    localStorage.setItem("nse-scanner-backend-url", clean);
+    setBackendUrl(clean);
+  }, []);
+
   useEffect(() => {
-    fetch("/api/snapshot")
-      .then((r) => r.json())
-      .then((data: ScannerSnapshot) => applySnapshot(data))
-      .catch(() => {});
+    const cleanBase = backendUrl.trim().replace(/\/+$/, "");
+    let cancelled = false;
+
+    if (!cleanBase) {
+      if (!simulatorRef.current) {
+        simulatorRef.current = new BrowserSimulator();
+      }
+      applySnapshot(simulatorRef.current.scanNow());
+      const timer = window.setInterval(() => {
+        if (!simulatorRef.current) return;
+        simulatorRef.current.stepTick();
+        applySnapshot(simulatorRef.current.scanNow());
+      }, 2000);
+      return () => {
+        cancelled = true;
+        window.clearInterval(timer);
+      };
+    }
 
     let ws: WebSocket | null = null;
-    let timer: number | undefined;
-    let closed = false;
+    let reconnectTimer: number | undefined;
+    let fallbackTimer: number | undefined;
+
+    const startFallbackSim = (notice: string) => {
+      if (cancelled || fallbackTimer) return;
+      if (!simulatorRef.current) {
+        simulatorRef.current = new BrowserSimulator();
+      }
+      const snap = simulatorRef.current.scanNow();
+      snap.status.error = notice;
+      applySnapshot(snap);
+      fallbackTimer = window.setInterval(() => {
+        if (!simulatorRef.current) return;
+        simulatorRef.current.stepTick();
+        const next = simulatorRef.current.scanNow();
+        next.status.error = notice;
+        applySnapshot(next);
+      }, 2000);
+    };
+
+    fetch(`${cleanBase}/api/snapshot`)
+      .then((r) => {
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        return r.json();
+      })
+      .then((data: ScannerSnapshot) => {
+        if (!cancelled) applySnapshot(data);
+      })
+      .catch(() => {
+        startFallbackSim(`Backend unreachable (${cleanBase}) — running Browser Simulator`);
+      });
 
     const connectWs = () => {
-      if (closed) return;
-      const proto = window.location.protocol === "https:" ? "wss" : "ws";
-      ws = new WebSocket(`${proto}://${window.location.host}/ws/matches`);
-      ws.onmessage = (evt) => {
-        try {
-          const data = JSON.parse(evt.data) as ScannerSnapshot;
-          applySnapshot(data);
-        } catch {
-          // ignore malformed frame
-        }
-      };
-      ws.onclose = () => {
-        if (!closed) {
-          timer = window.setTimeout(connectWs, 2000);
-        }
-      };
-      ws.onerror = () => {
-        ws?.close();
-      };
+      if (cancelled) return;
+      try {
+        ws = new WebSocket(toWsUrl(cleanBase));
+        ws.onmessage = (evt) => {
+          try {
+            if (fallbackTimer) {
+              window.clearInterval(fallbackTimer);
+              fallbackTimer = undefined;
+            }
+            const data = JSON.parse(evt.data) as ScannerSnapshot;
+            applySnapshot(data);
+          } catch {
+            // ignore malformed frame
+          }
+        };
+        ws.onclose = () => {
+          if (!cancelled) {
+            reconnectTimer = window.setTimeout(connectWs, 3000);
+          }
+        };
+        ws.onerror = () => {
+          ws?.close();
+        };
+      } catch {
+        // invalid URL
+      }
     };
 
     connectWs();
     return () => {
-      closed = true;
-      if (timer) window.clearTimeout(timer);
+      cancelled = true;
+      if (reconnectTimer) window.clearTimeout(reconnectTimer);
+      if (fallbackTimer) window.clearInterval(fallbackTimer);
       ws?.close();
     };
-  }, [applySnapshot]);
+  }, [backendUrl, applySnapshot]);
 
   const handleRefresh = useCallback(async () => {
     setRefreshing(true);
+    const cleanBase = backendUrl.trim().replace(/\/+$/, "");
     try {
-      const resp = await fetch("/api/refresh", { method: "POST" });
+      if (!cleanBase) {
+        if (!simulatorRef.current) {
+          simulatorRef.current = new BrowserSimulator();
+        }
+        simulatorRef.current.stepTick();
+        applySnapshot(simulatorRef.current.scanNow());
+        return;
+      }
+      const resp = await fetch(`${cleanBase}/api/refresh`, { method: "POST" });
       if (resp.ok) {
         const data = (await resp.json()) as ScannerSnapshot;
         applySnapshot(data);
       }
+    } catch {
+      if (simulatorRef.current) {
+        simulatorRef.current.stepTick();
+        applySnapshot(simulatorRef.current.scanNow());
+      }
     } finally {
       setRefreshing(false);
     }
-  }, [applySnapshot]);
+  }, [backendUrl, applySnapshot]);
 
   return (
     <div className="app-shell">
@@ -158,6 +248,8 @@ export const App: React.FC = () => {
       <ProviderModal
         isOpen={modalOpen}
         currentProvider={snapshot.status.provider}
+        backendUrl={backendUrl}
+        onChangeBackendUrl={handleBackendUrlChange}
         onClose={() => setModalOpen(false)}
         onConnected={(next) => applySnapshot(next)}
       />

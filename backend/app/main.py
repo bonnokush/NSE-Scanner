@@ -22,6 +22,7 @@ from app.config import (
 )
 from app.engine.candle_builder import CandleAggregator, floor_minute_ist
 from app.engine.scanner import ScannerEngine
+from app.instruments.fundamentals import MarketCapLookup
 from app.models import (
     AngelOneCredentials,
     ConnectRequest,
@@ -42,8 +43,9 @@ from app.providers.upstox import UpstoxProvider
 class ScannerService:
     def __init__(self) -> None:
         self.aggregator = CandleAggregator(enforce_market_hours=False)
-        self.scanner = ScannerEngine(self.aggregator)
-        self.provider: MarketDataProvider = MockProvider(self.aggregator)
+        self.market_caps = MarketCapLookup()
+        self.scanner = ScannerEngine(self.aggregator, self.market_caps)
+        self.provider: MarketDataProvider = MockProvider(self.aggregator, self.market_caps)
         self.latest_matches: list[StockMatch] = []
         self.last_scan_at: datetime | None = None
         self._clients: set[WebSocket] = set()
@@ -65,7 +67,11 @@ class ScannerService:
 
     def run_scan_now(self) -> list[StockMatch]:
         now = now_ist()
-        self.latest_matches = self.scanner.scan(now, require_latest_minute=True)
+        self.latest_matches = self.scanner.scan(
+            now,
+            require_latest_minute=True,
+            enrich_circuits=self.provider.ensure_circuits,
+        )
         self.last_scan_at = now
         return self.latest_matches
 
@@ -114,7 +120,7 @@ class ScannerService:
         self.latest_matches = []
 
         if req.provider == ProviderId.MOCK:
-            self.provider = MockProvider(self.aggregator)
+            self.provider = MockProvider(self.aggregator, self.market_caps)
         elif req.provider == ProviderId.ANGEL_ONE:
             creds = req.angel_one or AngelOneCredentials(**saved.get("angel_one", {}))
             if not (creds.client_code and creds.pin and creds.api_key and creds.totp_secret):

@@ -29,6 +29,7 @@ class ShoonyaProvider(MarketDataProvider):
         self._connecting = False
         self._error: str | None = None
         self._token_to_symbol: dict[str, str] = {}
+        self._symbol_to_token: dict[str, str] = {}
         self._universe_total = 0
         self._subscribed_count = 0
         self._connected_at: datetime | None = None
@@ -44,6 +45,7 @@ class ShoonyaProvider(MarketDataProvider):
             instruments = await load_shoonya_nse_eq()
             self._universe_total = len(instruments)
             self._token_to_symbol = {inst.token: inst.symbol for inst in instruments}
+            self._symbol_to_token = {inst.symbol: inst.token for inst in instruments}
             self._subscribed_count = len(instruments)
 
             loop = asyncio.get_running_loop()
@@ -114,6 +116,27 @@ class ShoonyaProvider(MarketDataProvider):
         else:
             ts = now_ist()
         self._aggregator.on_tick(symbol, ltp, ts, cum_volume=cum_vol)
+
+    def ensure_circuits(self, symbols: list[str]) -> None:
+        if self._api is None:
+            return
+        for sym in symbols:
+            if self._aggregator.get_circuit(sym) is not None:
+                continue
+            token = self._symbol_to_token.get(sym)
+            if not token:
+                continue
+            try:
+                q = self._api.get_quotes(exchange="NSE", token=token)
+                if not q or q.get("stat") != "Ok":
+                    continue
+                prev_close = float(q.get("c") or 0)
+                lc = float(q.get("lc") or 0)
+                uc = float(q.get("uc") or 0)
+                if prev_close > 0 and lc > 0 and uc > 0:
+                    self._aggregator.update_circuit(sym, prev_close, lc, uc)
+            except Exception:
+                continue
 
     async def disconnect(self) -> None:
         self._connected = False

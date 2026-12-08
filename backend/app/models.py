@@ -28,11 +28,22 @@ class Candle(BaseModel):
         return self.close < self.open
 
 
+class CircuitInfo(BaseModel):
+    prev_close: float
+    lower_circuit: float
+    upper_circuit: float
+    lower_pct: float
+    upper_pct: float
+
+
 class StockMatch(BaseModel):
     symbol: str
     exchange: str = "NSE"
     series: str = "EQ"
     ltp: float
+    market_cap_cr: Optional[float] = None
+    lower_circuit_pct: Optional[float] = None
+    upper_circuit_pct: Optional[float] = None
     candles: list[Candle] = Field(min_length=3, max_length=3)
     matched_at: datetime
     is_new: bool = False

@@ -15,6 +15,9 @@ export interface StockMatch {
   exchange: string;
   series: string;
   ltp: number;
+  market_cap_cr: number | null;
+  lower_circuit_pct: number | null;
+  upper_circuit_pct: number | null;
   candles: [Candle, Candle, Candle];
   matched_at: string;
   is_new: boolean;

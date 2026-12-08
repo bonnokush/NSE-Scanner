@@ -5,7 +5,7 @@ from collections import deque
 from datetime import datetime, timedelta
 
 from app.config import IST, MARKET_CLOSE_TIME, MARKET_OPEN_TIME
-from app.models import Candle
+from app.models import Candle, CircuitInfo
 
 
 def floor_minute_ist(dt: datetime) -> datetime:
@@ -29,6 +29,7 @@ class CandleAggregator:
         self._ltp: dict[str, float] = {}
         self._bar_start_cum_vol: dict[str, int] = {}
         self._last_cum_vol: dict[str, int] = {}
+        self._circuits: dict[str, CircuitInfo] = {}
         self._last_tick_at: datetime | None = None
 
     @property
@@ -46,7 +47,32 @@ class CandleAggregator:
             self._ltp.clear()
             self._bar_start_cum_vol.clear()
             self._last_cum_vol.clear()
+            self._circuits.clear()
             self._last_tick_at = None
+
+    def update_circuit(
+        self,
+        symbol: str,
+        prev_close: float,
+        lower_circuit: float,
+        upper_circuit: float,
+    ) -> None:
+        if prev_close <= 0 or lower_circuit <= 0 or upper_circuit <= 0:
+            return
+        lower_pct = round(((prev_close - lower_circuit) / prev_close) * 100.0, 2)
+        upper_pct = round(((upper_circuit - prev_close) / prev_close) * 100.0, 2)
+        with self._lock:
+            self._circuits[symbol] = CircuitInfo(
+                prev_close=prev_close,
+                lower_circuit=lower_circuit,
+                upper_circuit=upper_circuit,
+                lower_pct=lower_pct,
+                upper_pct=upper_pct,
+            )
+
+    def get_circuit(self, symbol: str) -> CircuitInfo | None:
+        with self._lock:
+            return self._circuits.get(symbol)
 
     def last_tick_at(self) -> datetime | None:
         with self._lock:

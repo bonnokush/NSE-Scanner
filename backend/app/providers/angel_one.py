@@ -76,7 +76,7 @@ class AngelOneProvider(MarketDataProvider):
                     def on_open(_wsapp) -> None:
                         ws_ref.subscribe(
                             cid,
-                            SmartWebSocketV2.QUOTE,
+                            SmartWebSocketV2.SNAP_QUOTE,
                             [{"exchangeType": 1, "tokens": tok_list}],
                         )
                     return on_open
@@ -134,6 +134,16 @@ class AngelOneProvider(MarketDataProvider):
         ltp = float(raw_ltp) / 100.0
         raw_vol = msg.get("volume_trade_for_the_day")
         cum_vol = int(raw_vol) if raw_vol is not None else None
+        raw_prev = msg.get("closed_price")
+        raw_uc = msg.get("upper_circuit_limit")
+        raw_lc = msg.get("lower_circuit_limit")
+        if raw_prev and raw_uc and raw_lc:
+            self._aggregator.update_circuit(
+                symbol,
+                prev_close=float(raw_prev) / 100.0,
+                lower_circuit=float(raw_lc) / 100.0,
+                upper_circuit=float(raw_uc) / 100.0,
+            )
         exch_ts = msg.get("exchange_timestamp")
         if exch_ts:
             ts = datetime.fromtimestamp(float(exch_ts) / 1000.0, tz=IST)

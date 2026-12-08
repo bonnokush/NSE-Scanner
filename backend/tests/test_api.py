@@ -18,6 +18,9 @@ def test_api_health_snapshot_and_mock_matches():
         assert len(data["matches"]) >= 1
         for m in data["matches"]:
             assert len(m["candles"]) == 3
+            assert m["market_cap_cr"] >= 10_000.0
+            assert m["lower_circuit_pct"] >= 9.75
+            assert m["upper_circuit_pct"] >= 9.75
             for c in m["candles"]:
                 assert c["close"] < c["open"]
                 assert c["volume"] < 100_000

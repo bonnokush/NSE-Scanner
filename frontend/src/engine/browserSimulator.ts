@@ -1,18 +1,26 @@
 import { Candle, ScannerSnapshot, StockMatch } from "../types";
 
-const CORE_NSE_SYMBOLS: [string, number][] = [
-  ["RELIANCE", 2520.0], ["TCS", 3980.0], ["HDFCBANK", 1685.0], ["INFY", 1840.0],
-  ["ICICIBANK", 1295.0], ["SBIN", 825.0], ["ITC", 478.0], ["LT", 3610.0],
-  ["AXISBANK", 1165.0], ["MARUTI", 11850.0], ["SUNPHARMA", 1790.0], ["WIPRO", 565.0],
-  ["BAJFINANCE", 6890.0], ["TITAN", 3420.0], ["ADANIPORTS", 1340.0], ["COALINDIA", 432.0],
-  ["TATACHEM", 1048.0], ["KPITTECH", 1425.0], ["CDSL", 1695.0], ["TRENT", 6410.0],
-  ["BEL", 298.0], ["HAL", 4390.0], ["DIXON", 14920.0], ["PERSISTENT", 5840.0],
-  ["POLYCAB", 6720.0], ["MCX", 5980.0], ["BSE", 4610.0], ["IRCTC", 815.0],
-  ["SUZLON", 64.5], ["NHPC", 84.2], ["ZOMATO", 268.0], ["PAYTM", 895.0]
+const CORE_NSE_SYMBOLS: [string, number, number, number][] = [
+  ["RELIANCE", 2520.0, 1795894, 10], ["TCS", 3980.0, 1440200, 10],
+  ["HDFCBANK", 1685.0, 1285000, 10], ["INFY", 1840.0, 765400, 10],
+  ["ICICIBANK", 1295.0, 912000, 10], ["SBIN", 825.0, 738000, 10],
+  ["ITC", 478.0, 598000, 10], ["LT", 3610.0, 496000, 10],
+  ["AXISBANK", 1165.0, 360000, 10], ["MARUTI", 11850.0, 372000, 10],
+  ["SUNPHARMA", 1790.0, 429000, 10], ["WIPRO", 565.0, 296000, 10],
+  ["BAJFINANCE", 6890.0, 427000, 10], ["TITAN", 3420.0, 304000, 10],
+  ["ADANIPORTS", 1340.0, 289000, 10], ["COALINDIA", 432.0, 266000, 10],
+  ["TATACHEM", 1048.0, 17810, 20], ["KPITTECH", 1425.0, 38420, 20],
+  ["CDSL", 1695.0, 35210, 20], ["TRENT", 6410.0, 228000, 10],
+  ["BEL", 298.0, 218000, 10], ["HAL", 4390.0, 293000, 10],
+  ["DIXON", 14920.0, 89500, 10], ["PERSISTENT", 5840.0, 90800, 10],
+  ["POLYCAB", 6720.0, 101000, 10], ["MCX", 5980.0, 30500, 20],
+  ["BSE", 4610.0, 62400, 20], ["IRCTC", 815.0, 65200, 10],
+  ["SUZLON", 64.5, 87900, 5], ["NHPC", 84.2, 84600, 10],
+  ["ZOMATO", 268.0, 241000, 10], ["PAYTM", 895.0, 56900, 5]
 ];
 
-function buildUniverse(total = 2248): [string, number][] {
-  const universe: [string, number][] = [...CORE_NSE_SYMBOLS];
+function buildUniverse(total = 2248): [string, number, number, number][] {
+  const universe: [string, number, number, number][] = [...CORE_NSE_SYMBOLS];
   const prefixes = ["INDO", "BHARAT", "SHRI", "MAHA", "SURYA", "ZEN", "APEX", "NAV", "KAVERI", "DECCAN", "ORIENT", "PRIME"];
   const suffixes = ["IND", "TECH", "CHEM", "PHARMA", "AUTO", "FIN", "STEEL", "POWER", "TEXT", "AGRO", "INFRA", "CAST"];
   const seen = new Set(universe.map(([s]) => s));
@@ -22,7 +30,9 @@ function buildUniverse(total = 2248): [string, number][] {
     if (!seen.has(sym)) {
       seen.add(sym);
       const px = Number((45 + ((idx * 137) % 3900) + ((idx % 97) / 100)).toFixed(2));
-      universe.push([sym, px]);
+      const mcapCr = idx % 3 === 0 ? 11_000 + ((idx * 503) % 52_000) : 950 + ((idx * 179) % 8_400);
+      const band = [5, 10, 20][idx % 3];
+      universe.push([sym, px, mcapCr, band]);
     }
     idx += 1;
   }
@@ -47,6 +57,7 @@ function isNseMarketOpenIst(now: Date): boolean {
 export class BrowserSimulator {
   private universe = buildUniverse(2248);
   private prices = new Map<string, number>();
+  private meta = new Map<string, { mcapCr: number; bandPct: number }>();
   private bars = new Map<string, Candle[]>();
   private redTargets = new Set<string>(["TATACHEM", "KPITTECH", "CDSL"]);
   private previousMatched = new Set<string>();
@@ -63,10 +74,12 @@ export class BrowserSimulator {
     const curMin = floorMinute(now);
     this.lastMinuteMs = curMin.getTime();
     this.prices.clear();
+    this.meta.clear();
     this.bars.clear();
 
-    for (const [sym, px] of this.universe) {
+    for (const [sym, px, mcapCr, bandPct] of this.universe) {
       this.prices.set(sym, px);
+      this.meta.set(sym, { mcapCr, bandPct });
       this.bars.set(sym, []);
     }
 
@@ -109,8 +122,10 @@ export class BrowserSimulator {
     const curMinMs = curMin.getTime();
 
     if (curMinMs > this.lastMinuteMs) {
-      // Pick 2..5 random targets from top 120 symbols for the new minute
-      const pool = this.universe.slice(0, 120).map(([s]) => s);
+      const pool = this.universe
+        .slice(0, 180)
+        .filter(([_s, _px, mcap, band]) => mcap >= 10_000 && band >= 10)
+        .map(([s]) => s);
       const nextTargets = new Set<string>();
       const count = 2 + Math.floor(Math.random() * 4);
       while (nextTargets.size < count && pool.length > 0) {
@@ -170,6 +185,9 @@ export class BrowserSimulator {
     const nextMatchedSet = new Set<string>();
 
     for (const [sym] of this.universe) {
+      const info = this.meta.get(sym);
+      if (!info || info.mcapCr < 10_000 || info.bandPct < 9.75) continue;
+
       const completed = (this.bars.get(sym) || []).filter(
         (b) => new Date(b.minute_start).getTime() < curMinMs
       );
@@ -194,6 +212,9 @@ export class BrowserSimulator {
         exchange: "NSE",
         series: "EQ",
         ltp: this.prices.get(sym) ?? c3.close,
+        market_cap_cr: info.mcapCr,
+        lower_circuit_pct: info.bandPct,
+        upper_circuit_pct: info.bandPct,
         candles: [c1, c2, c3],
         matched_at: (this.lastScanAt || now).toISOString(),
         is_new: !this.previousMatched.has(sym)

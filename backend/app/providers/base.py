@@ -23,3 +23,7 @@ class MarketDataProvider(ABC):
     @abstractmethod
     def status(self) -> ProviderStatus:
         """Return current connection & universe status."""
+
+    def ensure_circuits(self, symbols: list[str]) -> None:
+        """Optional hook to lazy-fetch circuit limits for candidate symbols."""
+        return None

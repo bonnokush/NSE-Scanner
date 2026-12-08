@@ -32,6 +32,9 @@ function exportCsv(matches: StockMatch[]): void {
     "Exchange",
     "Series",
     "LTP",
+    "MarketCapCr",
+    "LowerCircuitPct",
+    "UpperCircuitPct",
     "C1_Min",
     "C1_Open",
     "C1_Close",
@@ -53,6 +56,9 @@ function exportCsv(matches: StockMatch[]): void {
       m.exchange,
       m.series,
       m.ltp.toFixed(2),
+      m.market_cap_cr != null ? m.market_cap_cr.toFixed(0) : "",
+      m.lower_circuit_pct != null ? m.lower_circuit_pct.toFixed(1) : "",
+      m.upper_circuit_pct != null ? m.upper_circuit_pct.toFixed(1) : "",
       formatMinute(c1.minute_start),
       c1.open.toFixed(2),
       c1.close.toFixed(2),
@@ -108,7 +114,7 @@ export const MatchesTable: React.FC<MatchesTableProps> = ({
         <div className="card-title-group">
           <h1>Matching Stocks</h1>
           <p>
-            Displaying only NSE cash-market stocks with 3 consecutive red 1-minute candles (each volume &lt; 100,000)
+            NSE EQ stocks · 3 consecutive red 1m candles (each volume &lt; 100,000) · Market Cap ≥ ₹10,000 Cr · LC &amp; UC ≥ 10%
           </p>
         </div>
         <div className="card-actions">
@@ -184,6 +190,8 @@ export const MatchesTable: React.FC<MatchesTableProps> = ({
               <tr>
                 <th>Stock</th>
                 <th>LTP</th>
+                <th>Market Cap</th>
+                <th>Circuits (LC / UC)</th>
                 <th>Candle 1 (1m)</th>
                 <th>Candle 2 (1m)</th>
                 <th>Candle 3 (1m)</th>
@@ -203,6 +211,16 @@ export const MatchesTable: React.FC<MatchesTableProps> = ({
                     </div>
                   </td>
                   <td className="mono">₹{item.ltp.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+                  <td className="mono">
+                    {item.market_cap_cr != null
+                      ? `₹${Math.round(item.market_cap_cr).toLocaleString("en-IN")} Cr`
+                      : "—"}
+                  </td>
+                  <td className="mono">
+                    {item.lower_circuit_pct != null && item.upper_circuit_pct != null
+                      ? `-${item.lower_circuit_pct.toFixed(0)}% / +${item.upper_circuit_pct.toFixed(0)}%`
+                      : "—"}
+                  </td>
                   <td>
                     <CandleBadge candle={item.candles[0]} />
                   </td>

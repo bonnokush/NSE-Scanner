@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import threading
 from datetime import datetime
 
@@ -70,12 +71,42 @@ class UpstoxProvider(MarketDataProvider):
             self._thread = t
             self._connected = True
             self._connected_at = now_ist()
+
+            # Preload lower/upper circuit limits in 4 batched REST calls (500 keys/req)
+            loop = asyncio.get_running_loop()
+            void_task = loop.run_in_executor(None, self._load_circuits_sync, api_client, list(self._key_to_symbol.keys()))
+            asyncio.ensure_future(void_task)
         except Exception as exc:
             self._error = str(exc)
             self._connected = False
             raise
         finally:
             self._connecting = False
+
+    def _load_circuits_sync(self, api_client: upstox_client.ApiClient, keys: list[str]) -> None:
+        quote_api = upstox_client.MarketQuoteApi(api_client)
+        for i in range(0, len(keys), 500):
+            batch = keys[i : i + 500]
+            try:
+                resp = quote_api.get_full_market_quote(",".join(batch), "2.0")
+                data = getattr(resp, "data", None) or {}
+                for _k, q in data.items():
+                    tok = getattr(q, "instrument_token", None)
+                    symbol = self._key_to_symbol.get(tok or "")
+                    if not symbol:
+                        continue
+                    lc = float(getattr(q, "lower_circuit_limit", 0) or 0)
+                    uc = float(getattr(q, "upper_circuit_limit", 0) or 0)
+                    lp = float(getattr(q, "last_price", 0) or 0)
+                    nc = float(getattr(q, "net_change", 0) or 0)
+                    prev_close = lp - nc if lp > 0 else 0.0
+                    if prev_close <= 0:
+                        ohlc = getattr(q, "ohlc", None)
+                        prev_close = float(getattr(ohlc, "close", 0) or 0) if ohlc else 0.0
+                    if prev_close > 0 and lc > 0 and uc > 0:
+                        self._aggregator.update_circuit(symbol, prev_close, lc, uc)
+            except Exception:
+                continue
 
     def _handle_message(self, data: dict) -> None:
         feeds = data.get("feeds") or {}

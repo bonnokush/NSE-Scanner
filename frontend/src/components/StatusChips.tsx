@@ -24,7 +24,7 @@ export const StatusChips: React.FC<StatusChipsProps> = ({ status, matchCount }) 
     <section className="chip-strip" aria-label="Scanner status">
       <div className="status-chip">
         <span>Rule:</span>
-        <strong>3 Red 1m Candles · Vol &lt; 100,000</strong>
+        <strong>3 Red 1m · Vol &lt; 100k · MCap ≥ ₹10,000 Cr · LC/UC ≥ 10%</strong>
       </div>
 
       <div className="status-chip">

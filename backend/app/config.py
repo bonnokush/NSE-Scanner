@@ -28,6 +28,8 @@ else:
 
 VOLUME_THRESHOLD = 100_000
 REQUIRED_RED_CANDLES = 3
+MIN_MARKET_CAP_CR = 10_000.0
+MIN_CIRCUIT_PCT = 9.75  # 10% circuit band with NSE ₹0.05 tick-rounding tolerance
 
 
 def now_ist() -> datetime:

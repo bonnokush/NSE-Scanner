@@ -1,0 +1,54 @@
+name: Build Windows & macOS Releases
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: |
+          cd frontend
+          npm ci
+          npm run build
+      - run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r backend/requirements.txt pyinstaller
+          python -m PyInstaller --clean --noconfirm nse_scanner.spec
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NSE-Scanner-Windows
+          path: dist/NSE-Scanner.exe
+
+  build-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: |
+          cd frontend
+          npm ci
+          npm run build
+      - run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r backend/requirements.txt pyinstaller
+          python -m PyInstaller --clean --noconfirm nse_scanner.spec
+          hdiutil create -volname "NSE Scanner" -srcfolder "dist/NSE Scanner.app" -ov -format UDZO "dist/NSE-Scanner-macOS.dmg"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NSE-Scanner-macOS
+          path: |
+            dist/NSE-Scanner-macOS.dmg
+            dist/NSE Scanner.app
